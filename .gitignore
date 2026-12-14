@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.vercel/
+.env
+.env.local
+secure_file_share/__pycache__/
+secure_file_share/keys/
+*.pyc
+.DS_Store

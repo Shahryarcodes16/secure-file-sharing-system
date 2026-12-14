@@ -1,0 +1,566 @@
+import React, { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
+import {
+  Send,
+  Download,
+  ShieldCheck,
+  AlertTriangle,
+  Link as LinkIcon,
+  QrCode,
+  FileCheck,
+  Lock,
+  Unlock,
+} from 'lucide-react';
+import { FileDropzone, CopyButton, downloadBytes } from './Common';
+import { formatBytes, sha256 } from '../lib/crypto';
+import {
+  createSharePackage,
+  openSharePackage,
+  decodeShareLinkHash,
+  MAX_LINK_BYTES,
+} from '../lib/sharePackage';
+
+export default function ShareReceiveView({
+  rsaKeys,
+  ecdsaKeys,
+  onLogAudit,
+  initialPackageFromUrl,
+  onClearUrlPackage,
+}) {
+  const [tab, setTab] = useState(initialPackageFromUrl ? 'receive' : 'send');
+
+  // Send state
+  const [sendFile, setSendFile] = useState(null);
+  const [sendHash, setSendHash] = useState('');
+  const [mode, setMode] = useState('passphrase');
+  const [passphrase, setPassphrase] = useState('');
+  const [recipientRsaPub, setRecipientRsaPub] = useState('');
+  const [senderName, setSenderName] = useState('Alice');
+  const [recipientName, setRecipientName] = useState('Bob');
+  const [expiryHours, setExpiryHours] = useState(24);
+  const [signPackage, setSignPackage] = useState(true);
+  const [sendResult, setSendResult] = useState(null);
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [sendError, setSendError] = useState('');
+  const [busySend, setBusySend] = useState(false);
+
+  // Receive state
+  const [recvPackage, setRecvPackage] = useState(initialPackageFromUrl || null);
+  const [recvFileName, setRecvFileName] = useState(
+    initialPackageFromUrl ? 'Shared Link Payload' : ''
+  );
+  const [recvPassphrase, setRecvPassphrase] = useState('');
+  const [recvRawKey, setRecvRawKey] = useState('');
+  const [recvRsaPriv, setRecvRsaPriv] = useState('');
+  const [recvResult, setRecvResult] = useState(null);
+  const [recvError, setRecvError] = useState('');
+  const [busyRecv, setBusyRecv] = useState(false);
+
+  useEffect(() => {
+    if (initialPackageFromUrl) {
+      setTab('receive');
+      setRecvPackage(initialPackageFromUrl);
+      setRecvFileName('Shared Link Payload');
+      setRecvResult(null);
+      setRecvError('');
+    }
+  }, [initialPackageFromUrl]);
+
+  useEffect(() => {
+    if (rsaKeys?.pubPem && !recipientRsaPub) {
+      setRecipientRsaPub(rsaKeys.pubPem);
+    }
+    if (rsaKeys?.privPem && !recvRsaPriv) {
+      setRecvRsaPriv(rsaKeys.privPem);
+    }
+  }, [rsaKeys]);
+
+  const handleSelectSendFile = async (file) => {
+    setSendFile(file);
+    setSendResult(null);
+    setSendError('');
+    setQrDataUrl('');
+    const h = await sha256(file.bytes);
+    setSendHash(h);
+  };
+
+  const handleCreateShare = async () => {
+    if (!sendFile) {
+      setSendError('Select a file first.');
+      return;
+    }
+    setBusySend(true);
+    setSendError('');
+    setQrDataUrl('');
+    try {
+      const res = await createSharePackage({
+        fileBytes: sendFile.bytes,
+        fileName: sendFile.name,
+        mimeType: sendFile.type,
+        mode,
+        passphrase,
+        recipientRsaPubPem: recipientRsaPub,
+        senderName: senderName.trim() || 'Alice',
+        recipientName: recipientName.trim() || 'Bob',
+        expiresInHours: Number(expiryHours),
+        signingKeyPair: signPackage ? ecdsaKeys : null,
+      });
+      setSendResult(res);
+      if (res.shareLink) {
+        const qr = await QRCode.toDataURL(res.shareLink, {
+          width: 180,
+          margin: 1,
+          color: { dark: '#0d1117', light: '#ffffff' },
+        });
+        setQrDataUrl(qr);
+      }
+      await onLogAudit({
+        event: 'FILE_SHARE',
+        sender: senderName.trim() || 'Alice',
+        receiver: recipientName.trim() || 'Bob',
+        filename: sendFile.name,
+        file_hash: res.originalHash,
+        cipher: mode === 'rsa-oaep' ? 'AES-256-GCM + RSA-OAEP' : 'AES-256-GCM',
+      });
+    } catch (err) {
+      setSendError(err.message || 'Failed to package file.');
+    } finally {
+      setBusySend(false);
+    }
+  };
+
+  const handleSelectRecvFile = async (file) => {
+    setRecvError('');
+    setRecvResult(null);
+    try {
+      const text = new TextDecoder().decode(file.bytes);
+      const parsed = JSON.parse(text);
+      setRecvPackage(parsed);
+      setRecvFileName(file.name);
+      if (onClearUrlPackage) onClearUrlPackage();
+    } catch {
+      setRecvError('Selected file is not a valid .vaultshare JSON package.');
+      setRecvPackage(null);
+    }
+  };
+
+  const handleOpenLinkPaste = (val) => {
+    setRecvError('');
+    try {
+      const pkg = decodeShareLinkHash(val);
+      if (pkg) {
+        setRecvPackage(pkg);
+        setRecvFileName('Pasted Share Link');
+        setRecvResult(null);
+      }
+    } catch {
+      setRecvError('Could not decode pasted share link.');
+    }
+  };
+
+  const handleDecryptPackage = async () => {
+    if (!recvPackage) return;
+    setBusyRecv(true);
+    setRecvError('');
+    setRecvResult(null);
+    try {
+      const out = await openSharePackage({
+        packageObj: recvPackage,
+        passphrase: recvPassphrase,
+        rawKeyBase64: recvRawKey,
+        recipientRsaPrivPem: recvRsaPriv,
+      });
+      setRecvResult(out);
+      await onLogAudit({
+        event: 'FILE_RECEIVED',
+        sender: out.sender,
+        receiver: out.recipient,
+        filename: out.fileName,
+        file_hash: out.computedHash,
+        cipher: recvPackage.mode,
+      });
+    } catch (err) {
+      setRecvError(err.message || 'Decryption failed.');
+    } finally {
+      setBusyRecv(false);
+    }
+  };
+
+  const previewText =
+    recvResult &&
+    (recvResult.mimeType.startsWith('text/') || recvResult.fileName.endsWith('.txt') || recvResult.fileName.endsWith('.md') || recvResult.fileName.endsWith('.json'))
+      ? new TextDecoder().decode(recvResult.plainBytes.slice(0, 4000))
+      : null;
+
+  return (
+    <div>
+      <div className="page-header">
+        <h1>Secure File Sharing</h1>
+        <p>
+          End-to-end encrypted file packaging in your browser. Files are encrypted with AES-256-GCM before leaving your device.
+        </p>
+      </div>
+
+      <div className="segmented">
+        <button type="button" className={tab === 'send' ? 'active' : ''} onClick={() => setTab('send')}>
+          <Send size={14} /> Send & Encrypt
+        </button>
+        <button type="button" className={tab === 'receive' ? 'active' : ''} onClick={() => setTab('receive')}>
+          <Download size={14} /> Receive & Decrypt
+        </button>
+      </div>
+
+      {tab === 'send' ? (
+        <div className="grid-2">
+          <div className="stack">
+            <div className="card stack">
+              <div className="card-title">1. Choose File</div>
+              <FileDropzone selectedFile={sendFile} onFileSelected={handleSelectSendFile} />
+              {sendHash && (
+                <div className="banner">
+                  <FileCheck size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 500 }}>SHA-256 Fingerprint</div>
+                    <div className="mono" style={{ fontSize: 11.5, wordBreak: 'break-all', color: 'var(--text-secondary)' }}>
+                      {sendHash}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="card stack">
+              <div className="card-title">2. Key Protection Mode</div>
+              <div className="stack" style={{ gap: 8 }}>
+                <div
+                  className={`option-card ${mode === 'passphrase' ? 'selected' : ''}`}
+                  onClick={() => setMode('passphrase')}
+                >
+                  <div className="option-card-title">Passphrase (PBKDF2 + AES-256-GCM)</div>
+                  <div className="option-card-desc">
+                    Best for sharing with anyone via a shared secret passphrase (210,000 PBKDF2-SHA256 iterations).
+                  </div>
+                </div>
+                <div
+                  className={`option-card ${mode === 'rsa-oaep' ? 'selected' : ''}`}
+                  onClick={() => setMode('rsa-oaep')}
+                >
+                  <div className="option-card-title">Recipient RSA-OAEP Public Key</div>
+                  <div className="option-card-desc">
+                    Wraps the random 256-bit file key with the recipient&apos;s RSA-2048 public key.
+                  </div>
+                </div>
+                <div
+                  className={`option-card ${mode === 'raw-key' ? 'selected' : ''}`}
+                  onClick={() => setMode('raw-key')}
+                >
+                  <div className="option-card-title">Out-of-Band 256-bit Key</div>
+                  <div className="option-card-desc">
+                    Generates a random AES-256 key you copy and send over a separate channel.
+                  </div>
+                </div>
+              </div>
+
+              {mode === 'passphrase' && (
+                <div className="field">
+                  <label>Decryption Passphrase</label>
+                  <input
+                    type="password"
+                    placeholder="Enter a strong passphrase (min 4 chars)"
+                    value={passphrase}
+                    onChange={(e) => setPassphrase(e.target.value)}
+                  />
+                </div>
+              )}
+
+              {mode === 'rsa-oaep' && (
+                <div className="field">
+                  <label>Recipient RSA Public Key (PEM)</label>
+                  <textarea
+                    rows={4}
+                    className="mono"
+                    placeholder="-----BEGIN PUBLIC KEY-----"
+                    value={recipientRsaPub}
+                    onChange={(e) => setRecipientRsaPub(e.target.value)}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="stack">
+            <div className="card stack">
+              <div className="card-title">3. Metadata, Expiry & Signature</div>
+              <div className="grid-2">
+                <div className="field">
+                  <label>Sender Label</label>
+                  <input type="text" value={senderName} onChange={(e) => setSenderName(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label>Recipient Label</label>
+                  <input type="text" value={recipientName} onChange={(e) => setRecipientName(e.target.value)} />
+                </div>
+              </div>
+              <div className="grid-2">
+                <div className="field">
+                  <label>Link / Package Expiry</label>
+                  <select value={expiryHours} onChange={(e) => setExpiryHours(e.target.value)}>
+                    <option value={1}>1 hour</option>
+                    <option value={24}>24 hours</option>
+                    <option value={168}>7 days</option>
+                    <option value={0}>No expiration</option>
+                  </select>
+                </div>
+                <div className="field" style={{ justifyContent: 'flex-end' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', paddingBottom: 8 }}>
+                    <input
+                      type="checkbox"
+                      checked={signPackage}
+                      onChange={(e) => setSignPackage(e.target.checked)}
+                      style={{ width: 'auto' }}
+                    />
+                    <span>Sign with ECDSA-P256 key</span>
+                  </label>
+                </div>
+              </div>
+
+              {sendError && (
+                <div className="banner danger">
+                  <AlertTriangle size={16} />
+                  <span>{sendError}</span>
+                </div>
+              )}
+
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleCreateShare}
+                disabled={busySend || !sendFile}
+              >
+                <Lock size={15} />
+                {busySend ? 'Encrypting...' : 'Encrypt & Generate Share Package'}
+              </button>
+            </div>
+
+            {sendResult && (
+              <div className="card stack">
+                <div className="card-title">
+                  <span>Ready to Share</span>
+                  <span className="badge success">AES-256-GCM</span>
+                </div>
+
+                <div className="row">
+                  <button
+                    type="button"
+                    className="btn btn-success"
+                    onClick={() =>
+                      downloadBytes(
+                        new TextEncoder().encode(sendResult.packageJson),
+                        `${sendFile.name}.vaultshare`,
+                        'application/json'
+                      )
+                    }
+                  >
+                    <Download size={14} /> Download .vaultshare File
+                  </button>
+                  <CopyButton text={sendResult.packageJson} label="Copy JSON Envelope" />
+                </div>
+
+                {sendResult.rawKeyBase64 && (
+                  <div className="field">
+                    <label>Out-of-Band AES-256 Key (Send Separately)</label>
+                    <div className="row">
+                      <input type="text" readOnly className="mono" value={sendResult.rawKeyBase64} style={{ flex: 1 }} />
+                      <CopyButton text={sendResult.rawKeyBase64} label="Copy Key" />
+                    </div>
+                  </div>
+                )}
+
+                {sendResult.shareLink ? (
+                  <div className="stack" style={{ gap: 10 }}>
+                    <div className="field">
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <LinkIcon size={13} /> Zero-Knowledge Share Link (payload stays in URL #fragment)
+                      </label>
+                      <div className="row">
+                        <input type="text" readOnly className="mono" value={sendResult.shareLink} style={{ flex: 1 }} />
+                        <CopyButton text={sendResult.shareLink} label="Copy Link" />
+                      </div>
+                    </div>
+                    {qrDataUrl && (
+                      <div className="row" style={{ alignItems: 'center', gap: 14 }}>
+                        <img
+                          src={qrDataUrl}
+                          alt="Share QR Code"
+                          style={{ width: 112, height: 112, borderRadius: 6, border: '1px solid var(--border)' }}
+                        />
+                        <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                          <div style={{ fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 5 }}>
+                            <QrCode size={14} /> Scan to open on mobile
+                          </div>
+                          <div>The encrypted bundle is embedded in the URL fragment and never touches a backend server.</div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="banner warning">
+                    <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+                    <span>
+                      File exceeds {formatBytes(MAX_LINK_BYTES)} URL limit — share the downloaded <code>.vaultshare</code> file directly.
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="grid-2">
+          <div className="card stack">
+            <div className="card-title">1. Load Encrypted Package</div>
+            <FileDropzone
+              accept=".vaultshare,.sfs,.json"
+              title="Drop a .vaultshare file here or click to browse"
+              subtitle="Or paste a #sfs= share link below"
+              selectedFile={recvFileName ? { name: recvFileName, size: 0 } : null}
+              onFileSelected={handleSelectRecvFile}
+              showSampleButton={false}
+            />
+            <div className="field">
+              <label>Or Paste Share Link</label>
+              <input
+                type="text"
+                placeholder="https://.../#sfs=..."
+                onChange={(e) => handleOpenLinkPaste(e.target.value)}
+              />
+            </div>
+
+            {recvPackage && (
+              <div className="stack" style={{ gap: 10 }}>
+                <div className="card-title" style={{ marginBottom: 4 }}>Envelope Metadata</div>
+                <div className="kv-grid">
+                  <span className="kv-key">File</span>
+                  <span className="kv-val">{recvPackage.file?.name} ({formatBytes(recvPackage.file?.size || 0)})</span>
+                  <span className="kv-key">Sender → To</span>
+                  <span className="kv-val">{recvPackage.sender} → {recvPackage.recipient}</span>
+                  <span className="kv-key">Protection</span>
+                  <span className="kv-val">{recvPackage.mode} ({recvPackage.crypto?.algorithm})</span>
+                  <span className="kv-key">Signature</span>
+                  <span className="kv-val">{recvPackage.signature ? recvPackage.signature.algorithm : 'None'}</span>
+                  <span className="kv-key">Expires</span>
+                  <span className="kv-val">
+                    {recvPackage.expiresAt ? new Date(recvPackage.expiresAt).toLocaleString() : 'Never'}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="card stack">
+            <div className="card-title">2. Decrypt & Verify</div>
+            {!recvPackage ? (
+              <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>
+                Load a <code>.vaultshare</code> file or open a share link to inspect and decrypt it.
+              </div>
+            ) : (
+              <>
+                {recvPackage.mode === 'passphrase' && (
+                  <div className="field">
+                    <label>Decryption Passphrase</label>
+                    <input
+                      type="password"
+                      placeholder="Enter passphrase from sender"
+                      value={recvPassphrase}
+                      onChange={(e) => setRecvPassphrase(e.target.value)}
+                    />
+                  </div>
+                )}
+                {recvPackage.mode === 'raw-key' && (
+                  <div className="field">
+                    <label>Base64 AES-256 Key</label>
+                    <input
+                      type="text"
+                      className="mono"
+                      placeholder="Paste 256-bit Base64 key"
+                      value={recvRawKey}
+                      onChange={(e) => setRecvRawKey(e.target.value)}
+                    />
+                  </div>
+                )}
+                {recvPackage.mode === 'rsa-oaep' && (
+                  <div className="field">
+                    <label>Your RSA Private Key (PEM)</label>
+                    <textarea
+                      rows={4}
+                      className="mono"
+                      placeholder="-----BEGIN PRIVATE KEY-----"
+                      value={recvRsaPriv}
+                      onChange={(e) => setRecvRsaPriv(e.target.value)}
+                    />
+                  </div>
+                )}
+
+                {recvError && (
+                  <div className="banner danger">
+                    <AlertTriangle size={16} />
+                    <span>{recvError}</span>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleDecryptPackage}
+                  disabled={busyRecv}
+                >
+                  <Unlock size={15} />
+                  {busyRecv ? 'Decrypting & Verifying...' : 'Decrypt & Verify File'}
+                </button>
+
+                {recvResult && (
+                  <div className="stack" style={{ marginTop: 6 }}>
+                    <div className="row">
+                      <span className={`badge ${recvResult.integrityOk ? 'success' : 'danger'}`}>
+                        <ShieldCheck size={13} />
+                        SHA-256: {recvResult.integrityOk ? 'Verified Match' : 'Mismatch'}
+                      </span>
+                      <span
+                        className={`badge ${
+                          recvResult.signatureStatus === 'valid'
+                            ? 'success'
+                            : recvResult.signatureStatus === 'invalid'
+                            ? 'danger'
+                            : 'warning'
+                        }`}
+                      >
+                        Signature: {recvResult.signatureStatus}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="btn btn-success"
+                      onClick={() =>
+                        downloadBytes(recvResult.plainBytes, recvResult.fileName, recvResult.mimeType)
+                      }
+                    >
+                      <Download size={14} /> Save Decrypted {recvResult.fileName}
+                    </button>
+
+                    {previewText !== null && (
+                      <div className="field">
+                        <label>Text Preview</label>
+                        <div className="code-box">{previewText}</div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,10 @@
+This is a confidential sample file for the Secure File Sharing and Digital Authentication System.
+
+Semester Project - Information Security & Cryptography
+BS Computer Science - 7th Semester
+
+Contents:
+- Project demonstrates encryption, integrity, authentication, and audit trail.
+- Use this file to test the complete sender-to-receiver workflow.
+
+Secret data: The meeting is scheduled for next Monday at 10 AM in Conference Room B.
