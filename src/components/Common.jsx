@@ -37,20 +37,38 @@ export function CopyButton({ text, label = 'Copy', size = 'sm' }) {
 
 export function FileDropzone({
   onFileSelected,
+  onFilesSelected,
+  multiple = false,
   accept,
   title = 'Drop a file here or click to browse',
   subtitle = 'Processed locally in your browser — never uploaded to a server',
   selectedFile,
+  selectedFiles,
   showSampleButton = true,
 }) {
   const inputRef = useRef(null);
   const [dragging, setDragging] = useState(false);
 
-  const handleFiles = async (files) => {
-    const file = files?.[0];
-    if (!file) return;
+  const handleFiles = async (fileList) => {
+    const arr = Array.from(fileList || []);
+    if (arr.length === 0) return;
+
+    if (multiple && onFilesSelected) {
+      const loaded = await Promise.all(
+        arr.map(async (file) => ({
+          name: file.name,
+          size: file.size,
+          type: file.type || 'application/octet-stream',
+          bytes: new Uint8Array(await file.arrayBuffer()),
+        }))
+      );
+      onFilesSelected(loaded);
+      return;
+    }
+
+    const file = arr[0];
     const buf = await file.arrayBuffer();
-    onFileSelected({
+    onFileSelected?.({
       name: file.name,
       size: file.size,
       type: file.type || 'application/octet-stream',
@@ -61,13 +79,32 @@ export function FileDropzone({
   const loadSample = (e) => {
     e.stopPropagation();
     const bytes = new TextEncoder().encode(SAMPLE_FILE_CONTENT);
-    onFileSelected({
+    const sample = {
       name: SAMPLE_FILE_NAME,
       size: bytes.byteLength,
       type: 'text/plain',
       bytes,
-    });
+    };
+    if (multiple && onFilesSelected) {
+      onFilesSelected([sample]);
+    } else {
+      onFileSelected?.(sample);
+    }
   };
+
+  const summaryText = (() => {
+    if (multiple && selectedFiles?.length) {
+      if (selectedFiles.length === 1) {
+        return `${selectedFiles[0].name} (${formatBytes(selectedFiles[0].size)})`;
+      }
+      const total = selectedFiles.reduce((acc, f) => acc + f.size, 0);
+      return `${selectedFiles.length} files selected (${formatBytes(total)} total)`;
+    }
+    if (selectedFile) {
+      return `${selectedFile.name} (${formatBytes(selectedFile.size)})`;
+    }
+    return title;
+  })();
 
   return (
     <div
@@ -87,14 +124,13 @@ export function FileDropzone({
       <input
         ref={inputRef}
         type="file"
+        multiple={multiple}
         accept={accept}
         style={{ display: 'none' }}
         onChange={(e) => handleFiles(e.target.files)}
       />
       <Upload size={22} color="var(--text-secondary)" />
-      <div className="dropzone-title">
-        {selectedFile ? `${selectedFile.name} (${formatBytes(selectedFile.size)})` : title}
-      </div>
+      <div className="dropzone-title">{summaryText}</div>
       <div className="dropzone-sub">{subtitle}</div>
       {showSampleButton && (
         <div style={{ marginTop: 10 }}>

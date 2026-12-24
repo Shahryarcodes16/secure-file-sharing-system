@@ -12,11 +12,18 @@ import {
   Moon,
   Menu,
   X,
+  Dices,
 } from 'lucide-react';
 import {
   generateRsaOaepKeyPair,
   generateEcdhKeyPair,
   generateEcdsaKeyPair,
+  importRsaOaepPublicKey,
+  importRsaOaepPrivateKey,
+  importEcdhPublicKey,
+  importEcdhPrivateKey,
+  importEcdsaPublicKey,
+  importEcdsaPrivateKey,
 } from './lib/crypto';
 import { decodeShareLinkHash } from './lib/sharePackage';
 import {
@@ -32,6 +39,9 @@ import KeyVaultView from './components/KeyVaultView';
 import SignaturesCertView from './components/SignaturesCertView';
 import AuditChainView from './components/AuditChainView';
 import PipelineClassicalView from './components/PipelineClassicalView';
+import PasswordEntropyView from './components/PasswordEntropyView';
+
+const KEYRING_STORAGE_KEY = 'vaultshare_keyring_v1';
 
 const NAV_GROUPS = [
   {
@@ -53,6 +63,7 @@ const NAV_GROUPS = [
   {
     label: 'Lab & Demo',
     items: [
+      { id: 'entropy', label: 'Password & Entropy', icon: Dices },
       { id: 'pipeline', label: 'Pipeline & Math', icon: Workflow },
     ],
   },
@@ -81,14 +92,40 @@ export default function App() {
 
   useEffect(() => {
     (async () => {
-      const [rsa, ecdh, ecdsa] = await Promise.all([
-        generateRsaOaepKeyPair(2048),
-        generateEcdhKeyPair(),
-        generateEcdsaKeyPair(),
-      ]);
-      setRsaKeys(rsa);
-      setEcdhKeys(ecdh);
-      setEcdsaKeys(ecdsa);
+      let restored = false;
+      try {
+        const saved = localStorage.getItem(KEYRING_STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed?.rsa?.pubPem && parsed?.rsa?.privPem && parsed?.ecdh?.pubPem && parsed?.ecdh?.privPem && parsed?.ecdsa?.pubPem && parsed?.ecdsa?.privPem) {
+            const [rsaPub, rsaPriv, ecdhPub, ecdhPriv, ecdsaPub, ecdsaPriv] = await Promise.all([
+              importRsaOaepPublicKey(parsed.rsa.pubPem),
+              importRsaOaepPrivateKey(parsed.rsa.privPem),
+              importEcdhPublicKey(parsed.ecdh.pubPem),
+              importEcdhPrivateKey(parsed.ecdh.privPem),
+              importEcdsaPublicKey(parsed.ecdsa.pubPem),
+              importEcdsaPrivateKey(parsed.ecdsa.privPem),
+            ]);
+            setRsaKeys({ publicKey: rsaPub, privateKey: rsaPriv, pubPem: parsed.rsa.pubPem, privPem: parsed.rsa.privPem });
+            setEcdhKeys({ publicKey: ecdhPub, privateKey: ecdhPriv, pubPem: parsed.ecdh.pubPem, privPem: parsed.ecdh.privPem });
+            setEcdsaKeys({ publicKey: ecdsaPub, privateKey: ecdsaPriv, pubPem: parsed.ecdsa.pubPem, privPem: parsed.ecdsa.privPem });
+            restored = true;
+          }
+        }
+      } catch {
+        restored = false;
+      }
+
+      if (!restored) {
+        const [rsa, ecdh, ecdsa] = await Promise.all([
+          generateRsaOaepKeyPair(2048),
+          generateEcdhKeyPair(),
+          generateEcdsaKeyPair(),
+        ]);
+        setRsaKeys(rsa);
+        setEcdhKeys(ecdh);
+        setEcdsaKeys(ecdsa);
+      }
 
       const existing = loadChain();
       if (existing) {
@@ -98,6 +135,23 @@ export default function App() {
       }
     })();
   }, []);
+
+  useEffect(() => {
+    if (!rsaKeys || !ecdhKeys || !ecdsaKeys) return;
+    try {
+      localStorage.setItem(
+        KEYRING_STORAGE_KEY,
+        JSON.stringify({
+          version: 1,
+          rsa: { pubPem: rsaKeys.pubPem, privPem: rsaKeys.privPem },
+          ecdh: { pubPem: ecdhKeys.pubPem, privPem: ecdhKeys.privPem },
+          ecdsa: { pubPem: ecdsaKeys.pubPem, privPem: ecdsaKeys.privPem },
+        })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [rsaKeys, ecdhKeys, ecdsaKeys]);
 
   useEffect(() => {
     const checkHash = () => {
@@ -255,6 +309,8 @@ export default function App() {
               setRsaKeys={setRsaKeys}
               ecdhKeys={ecdhKeys}
               setEcdhKeys={setEcdhKeys}
+              ecdsaKeys={ecdsaKeys}
+              setEcdsaKeys={setEcdsaKeys}
             />
           )}
           {activeTab === 'signatures' && (
@@ -268,6 +324,7 @@ export default function App() {
               onResetChain={handleResetChain}
             />
           )}
+          {activeTab === 'entropy' && <PasswordEntropyView />}
           {activeTab === 'pipeline' && <PipelineClassicalView onLogAudit={handleLogAudit} />}
         </main>
       </div>

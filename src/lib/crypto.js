@@ -250,6 +250,12 @@ export async function importEcdsaPublicKey(pem) {
   ]);
 }
 
+export async function importEcdsaPrivateKey(pem) {
+  return subtle.importKey('pkcs8', fromPem(pem), { name: 'ECDSA', namedCurve: 'P-256' }, true, [
+    'sign',
+  ]);
+}
+
 export async function signEcdsa(privateKey, dataBytes) {
   const sig = await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, privateKey, dataBytes);
   return new Uint8Array(sig);

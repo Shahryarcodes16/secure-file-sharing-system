@@ -1,9 +1,16 @@
-import React, { useState } from 'react';
-import { RefreshCw, Key, ArrowLeftRight, CheckCircle2, AlertTriangle } from 'lucide-react';
-import { CopyButton } from './Common';
+import React, { useRef, useState } from 'react';
+import { RefreshCw, Key, ArrowLeftRight, CheckCircle2, AlertTriangle, Download, Upload } from 'lucide-react';
+import { CopyButton, downloadBytes } from './Common';
 import {
   generateRsaOaepKeyPair,
   generateEcdhKeyPair,
+  generateEcdsaKeyPair,
+  importRsaOaepPublicKey,
+  importRsaOaepPrivateKey,
+  importEcdhPublicKey,
+  importEcdhPrivateKey,
+  importEcdsaPublicKey,
+  importEcdsaPrivateKey,
   deriveEcdhAesKey,
   rsaOaepWrap,
   rsaOaepUnwrap,
@@ -13,7 +20,16 @@ import {
   bytesToHex,
 } from '../lib/crypto';
 
-export default function KeyVaultView({ rsaKeys, setRsaKeys, ecdhKeys, setEcdhKeys }) {
+export default function KeyVaultView({
+  rsaKeys,
+  setRsaKeys,
+  ecdhKeys,
+  setEcdhKeys,
+  ecdsaKeys,
+  setEcdsaKeys,
+}) {
+  const importInputRef = useRef(null);
+  const [keyringMsg, setKeyringMsg] = useState(null);
   const [wrappedB64, setWrappedB64] = useState('');
   const [sessionKeyB64, setSessionKeyB64] = useState('');
   const [rsaStatus, setRsaStatus] = useState(null);
@@ -66,12 +82,93 @@ export default function KeyVaultView({ rsaKeys, setRsaKeys, ecdhKeys, setEcdhKey
     });
   };
 
+  const handleExportKeyring = () => {
+    if (!rsaKeys || !ecdhKeys || !ecdsaKeys) return;
+    const payload = JSON.stringify(
+      {
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        rsa: { pubPem: rsaKeys.pubPem, privPem: rsaKeys.privPem },
+        ecdh: { pubPem: ecdhKeys.pubPem, privPem: ecdhKeys.privPem },
+        ecdsa: { pubPem: ecdsaKeys.pubPem, privPem: ecdsaKeys.privPem },
+      },
+      null,
+      2
+    );
+    downloadBytes(new TextEncoder().encode(payload), 'vaultshare-keyring.json', 'application/json');
+    setKeyringMsg({ ok: true, text: 'Exported RSA, ECDH, and ECDSA keys to vaultshare-keyring.json.' });
+  };
+
+  const handleImportKeyring = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      const [rsaPub, rsaPriv, ecdhPub, ecdhPriv, ecdsaPub, ecdsaPriv] = await Promise.all([
+        importRsaOaepPublicKey(parsed.rsa.pubPem),
+        importRsaOaepPrivateKey(parsed.rsa.privPem),
+        importEcdhPublicKey(parsed.ecdh.pubPem),
+        importEcdhPrivateKey(parsed.ecdh.privPem),
+        importEcdsaPublicKey(parsed.ecdsa.pubPem),
+        importEcdsaPrivateKey(parsed.ecdsa.privPem),
+      ]);
+      setRsaKeys({ publicKey: rsaPub, privateKey: rsaPriv, pubPem: parsed.rsa.pubPem, privPem: parsed.rsa.privPem });
+      setEcdhKeys({ publicKey: ecdhPub, privateKey: ecdhPriv, pubPem: parsed.ecdh.pubPem, privPem: parsed.ecdh.privPem });
+      setEcdsaKeys?.({ publicKey: ecdsaPub, privateKey: ecdsaPriv, pubPem: parsed.ecdsa.pubPem, privPem: parsed.ecdsa.privPem });
+      setKeyringMsg({ ok: true, text: 'Imported and activated keyring from file.' });
+    } catch {
+      setKeyringMsg({ ok: false, text: 'Invalid keyring JSON file.' });
+    }
+    e.target.value = '';
+  };
+
+  const handleResetAllKeys = async () => {
+    const [rsa, ecdh, ecdsa] = await Promise.all([
+      generateRsaOaepKeyPair(2048),
+      generateEcdhKeyPair(),
+      generateEcdsaKeyPair(),
+    ]);
+    setRsaKeys(rsa);
+    setEcdhKeys(ecdh);
+    setEcdsaKeys?.(ecdsa);
+    setWrappedB64('');
+    setRsaStatus(null);
+    setEcdhResult(null);
+    setKeyringMsg({ ok: true, text: 'Generated fresh RSA-2048, ECDH-P256, and ECDSA-P256 keys.' });
+  };
+
   return (
     <div>
       <div className="page-header">
         <h1>Key Vault &amp; Key Exchange</h1>
-        <p>Manage RSA-2048 (OAEP) key wrapping and ECDH (P-256) + HKDF key agreement.</p>
+        <p>Manage persistent RSA-2048 (OAEP) key wrapping and ECDH (P-256) + HKDF key agreement.</p>
       </div>
+
+      <div className="row" style={{ marginBottom: 16 }}>
+        <button type="button" className="btn btn-primary" onClick={handleExportKeyring}>
+          <Download size={14} /> Export Keyring (.json)
+        </button>
+        <button type="button" className="btn" onClick={() => importInputRef.current?.click()}>
+          <Upload size={14} /> Import Keyring (.json)
+        </button>
+        <input
+          ref={importInputRef}
+          type="file"
+          accept=".json"
+          style={{ display: 'none' }}
+          onChange={handleImportKeyring}
+        />
+        <button type="button" className="btn" onClick={handleResetAllKeys}>
+          <RefreshCw size={14} /> Regenerate All Keys
+        </button>
+      </div>
+
+      {keyringMsg && (
+        <div className={`banner ${keyringMsg.ok ? 'success' : 'danger'}`} style={{ marginBottom: 16 }}>
+          {keyringMsg.ok ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}
+          <span>{keyringMsg.text}</span>
+        </div>
+      )}
 
       <div className="grid-2">
         <div className="card stack">

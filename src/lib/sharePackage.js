@@ -20,8 +20,45 @@ import {
 const subtle = window.crypto.subtle;
 
 export const PACKAGE_MAGIC = 'VAULTSHARE_V1';
+export const BUNDLE_MIME = 'application/vnd.vaultshare.bundle+json';
+export const NOTE_MIME = 'text/plain;charset=vaultshare-note';
 export const MAX_LINK_BYTES = 110 * 1024; // ~110 KB raw file fits comfortably in a URL fragment
 export const MIN_PASSPHRASE_LENGTH = 12;
+
+export async function packFilesBundle(files) {
+  const entries = await Promise.all(
+    files.map(async (f) => ({
+      name: f.name,
+      mimeType: f.type || 'application/octet-stream',
+      size: f.size,
+      sha256: await sha256(f.bytes),
+      dataBase64: bytesToBase64(f.bytes),
+    }))
+  );
+  const payload = JSON.stringify({ bundleVersion: 1, files: entries });
+  return new TextEncoder().encode(payload);
+}
+
+export async function unpackFilesBundle(bytes) {
+  const parsed = JSON.parse(new TextDecoder().decode(bytes));
+  if (!parsed || !Array.isArray(parsed.files)) {
+    throw new Error('Invalid multi-file bundle.');
+  }
+  return Promise.all(
+    parsed.files.map(async (entry) => {
+      const fileBytes = base64ToBytes(entry.dataBase64);
+      const actualHash = await sha256(fileBytes);
+      return {
+        name: entry.name,
+        mimeType: entry.mimeType || 'application/octet-stream',
+        size: fileBytes.byteLength,
+        sha256: actualHash,
+        integrityOk: actualHash === entry.sha256,
+        bytes: fileBytes,
+      };
+    })
+  );
+}
 
 export function evaluatePassphraseStrength(passphrase) {
   const value = passphrase || '';
@@ -233,8 +270,14 @@ export async function openSharePackage({
     }
   }
 
+  let bundleFiles = null;
+  if (packageObj.file.mimeType === BUNDLE_MIME) {
+    bundleFiles = await unpackFilesBundle(plainBytes);
+  }
+
   return {
     plainBytes,
+    bundleFiles,
     computedHash,
     integrityOk,
     signatureStatus,

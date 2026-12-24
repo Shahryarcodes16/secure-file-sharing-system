@@ -13,6 +13,9 @@ import {
   Eye,
   EyeOff,
   Wand2,
+  Files,
+  FileText,
+  Trash2,
 } from 'lucide-react';
 import { FileDropzone, CopyButton, downloadBytes } from './Common';
 import { formatBytes, sha256 } from '../lib/crypto';
@@ -20,6 +23,9 @@ import {
   createSharePackage,
   openSharePackage,
   decodeShareLinkHash,
+  packFilesBundle,
+  BUNDLE_MIME,
+  NOTE_MIME,
   MAX_LINK_BYTES,
   MIN_PASSPHRASE_LENGTH,
   evaluatePassphraseStrength,
@@ -36,7 +42,10 @@ export default function ShareReceiveView({
   const [tab, setTab] = useState(initialPackageFromUrl ? 'receive' : 'send');
 
   // Send state
-  const [sendFile, setSendFile] = useState(null);
+  const [payloadKind, setPayloadKind] = useState('files'); // 'files' | 'note'
+  const [sendFiles, setSendFiles] = useState([]);
+  const [secretNote, setSecretNote] = useState('');
+  const [noteTitle, setNoteTitle] = useState('secret-note.txt');
   const [sendHash, setSendHash] = useState('');
   const [mode, setMode] = useState('passphrase');
   const [passphrase, setPassphrase] = useState('');
@@ -82,28 +91,63 @@ export default function ShareReceiveView({
     }
   }, [rsaKeys]);
 
-  const handleSelectSendFile = async (file) => {
-    setSendFile(file);
+  const handleSelectSendFiles = async (files) => {
+    setSendFiles(files);
     setSendResult(null);
     setSendError('');
     setQrDataUrl('');
-    const h = await sha256(file.bytes);
-    setSendHash(h);
+    if (files.length === 1) {
+      setSendHash(await sha256(files[0].bytes));
+    } else if (files.length > 1) {
+      const combined = await packFilesBundle(files);
+      setSendHash(await sha256(combined));
+    } else {
+      setSendHash('');
+    }
+  };
+
+  const handleRemoveSendFile = async (idx) => {
+    const next = sendFiles.filter((_, i) => i !== idx);
+    await handleSelectSendFiles(next);
   };
 
   const handleCreateShare = async () => {
-    if (!sendFile) {
-      setSendError('Select a file first.');
-      return;
+    let targetBytes;
+    let targetName;
+    let targetMime;
+
+    if (payloadKind === 'note') {
+      if (!secretNote.trim()) {
+        setSendError('Enter a secret note or message to encrypt.');
+        return;
+      }
+      targetBytes = new TextEncoder().encode(secretNote);
+      targetName = (noteTitle || 'secret-note.txt').trim();
+      targetMime = NOTE_MIME;
+    } else {
+      if (sendFiles.length === 0) {
+        setSendError('Select at least one file first.');
+        return;
+      }
+      if (sendFiles.length === 1) {
+        targetBytes = sendFiles[0].bytes;
+        targetName = sendFiles[0].name;
+        targetMime = sendFiles[0].type;
+      } else {
+        targetBytes = await packFilesBundle(sendFiles);
+        targetName = `bundle-${sendFiles.length}-files.vaultbundle`;
+        targetMime = BUNDLE_MIME;
+      }
     }
+
     setBusySend(true);
     setSendError('');
     setQrDataUrl('');
     try {
       const res = await createSharePackage({
-        fileBytes: sendFile.bytes,
-        fileName: sendFile.name,
-        mimeType: sendFile.type,
+        fileBytes: targetBytes,
+        fileName: targetName,
+        mimeType: targetMime,
         mode,
         passphrase,
         recipientRsaPubPem: recipientRsaPub,
@@ -112,7 +156,7 @@ export default function ShareReceiveView({
         expiresInHours: Number(expiryHours),
         signingKeyPair: signPackage ? ecdsaKeys : null,
       });
-      setSendResult(res);
+      setSendResult({ ...res, targetName });
       if (res.shareLink) {
         const qr = await QRCode.toDataURL(res.shareLink, {
           width: 180,
@@ -122,15 +166,15 @@ export default function ShareReceiveView({
         setQrDataUrl(qr);
       }
       await onLogAudit({
-        event: 'FILE_SHARE',
+        event: payloadKind === 'note' ? 'NOTE_SHARE' : sendFiles.length > 1 ? 'BUNDLE_SHARE' : 'FILE_SHARE',
         sender: senderName.trim() || 'Alice',
         receiver: recipientName.trim() || 'Bob',
-        filename: sendFile.name,
+        filename: targetName,
         file_hash: res.originalHash,
         cipher: mode === 'rsa-oaep' ? 'AES-256-GCM + RSA-OAEP' : 'AES-256-GCM',
       });
     } catch (err) {
-      setSendError(err.message || 'Failed to package file.');
+      setSendError(err.message || 'Failed to package payload.');
     } finally {
       setBusySend(false);
     }
@@ -221,16 +265,102 @@ export default function ShareReceiveView({
         <div className="grid-2">
           <div className="stack">
             <div className="card stack">
-              <div className="card-title">1. Choose File</div>
-              <FileDropzone selectedFile={sendFile} onFileSelected={handleSelectSendFile} />
-              {sendHash && (
-                <div className="banner">
-                  <FileCheck size={16} style={{ flexShrink: 0, marginTop: 2 }} />
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 500 }}>SHA-256 Fingerprint</div>
-                    <div className="mono" style={{ fontSize: 11.5, wordBreak: 'break-all', color: 'var(--text-secondary)' }}>
-                      {sendHash}
+              <div className="card-title">
+                <span>1. Choose Payload</span>
+                <div className="segmented" style={{ marginBottom: 0 }}>
+                  <button
+                    type="button"
+                    className={payloadKind === 'files' ? 'active' : ''}
+                    onClick={() => {
+                      setPayloadKind('files');
+                      setSendResult(null);
+                    }}
+                  >
+                    <Files size={13} /> File(s)
+                  </button>
+                  <button
+                    type="button"
+                    className={payloadKind === 'note' ? 'active' : ''}
+                    onClick={() => {
+                      setPayloadKind('note');
+                      setSendResult(null);
+                    }}
+                  >
+                    <FileText size={13} /> Secret Note
+                  </button>
+                </div>
+              </div>
+
+              {payloadKind === 'files' ? (
+                <>
+                  <FileDropzone
+                    multiple
+                    selectedFiles={sendFiles}
+                    onFilesSelected={handleSelectSendFiles}
+                    title="Drop one or multiple files here, or click to browse"
+                    subtitle="Multiple files are automatically bundled into an encrypted .vaultshare archive"
+                  />
+                  {sendFiles.length > 0 && (
+                    <div className="stack" style={{ gap: 6 }}>
+                      {sendFiles.map((f, idx) => (
+                        <div
+                          key={`${f.name}-${idx}`}
+                          className="row"
+                          style={{
+                            justifyContent: 'space-between',
+                            padding: '6px 10px',
+                            border: '1px solid var(--border)',
+                            borderRadius: 6,
+                            background: 'var(--bg-canvas)',
+                          }}
+                        >
+                          <span className="mono" style={{ fontSize: 12 }}>
+                            {f.name} ({formatBytes(f.size)})
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => handleRemoveSendFile(idx)}
+                            title="Remove file"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      ))}
                     </div>
+                  )}
+                  {sendHash && (
+                    <div className="banner">
+                      <FileCheck size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 500 }}>SHA-256 Fingerprint</div>
+                        <div className="mono" style={{ fontSize: 11.5, wordBreak: 'break-all', color: 'var(--text-secondary)' }}>
+                          {sendHash}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="stack" style={{ gap: 10 }}>
+                  <div className="field">
+                    <label>Note Filename</label>
+                    <input
+                      type="text"
+                      value={noteTitle}
+                      onChange={(e) => setNoteTitle(e.target.value)}
+                      placeholder="secret-note.txt"
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Confidential Text / API Key / Message</label>
+                    <textarea
+                      rows={5}
+                      className="mono"
+                      placeholder="Paste credentials, recovery codes, or confidential notes..."
+                      value={secretNote}
+                      onChange={(e) => setSecretNote(e.target.value)}
+                    />
                   </div>
                 </div>
               )}
@@ -377,7 +507,7 @@ export default function ShareReceiveView({
                 type="button"
                 className="btn btn-primary"
                 onClick={handleCreateShare}
-                disabled={busySend || !sendFile}
+                disabled={busySend || (payloadKind === 'files' ? sendFiles.length === 0 : !secretNote.trim())}
               >
                 <Lock size={15} />
                 {busySend ? 'Encrypting...' : 'Encrypt & Generate Share Package'}
@@ -398,7 +528,7 @@ export default function ShareReceiveView({
                     onClick={() =>
                       downloadBytes(
                         new TextEncoder().encode(sendResult.packageJson),
-                        `${sendFile.name}.vaultshare`,
+                        `${sendResult.targetName || 'package'}.vaultshare`,
                         'application/json'
                       )
                     }
@@ -580,19 +710,70 @@ export default function ShareReceiveView({
                       </span>
                     </div>
 
-                    <button
-                      type="button"
-                      className="btn btn-success"
-                      onClick={() =>
-                        downloadBytes(recvResult.plainBytes, recvResult.fileName, recvResult.mimeType)
-                      }
-                    >
-                      <Download size={14} /> Save Decrypted {recvResult.fileName}
-                    </button>
+                    {recvResult.bundleFiles ? (
+                      <div className="stack" style={{ gap: 8 }}>
+                        <div className="row" style={{ justifyContent: 'space-between' }}>
+                          <span style={{ fontWeight: 600, fontSize: 13 }}>
+                            Unpacked Bundle ({recvResult.bundleFiles.length} files)
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-success"
+                            onClick={() =>
+                              recvResult.bundleFiles.forEach((bf) =>
+                                downloadBytes(bf.bytes, bf.name, bf.mimeType)
+                              )
+                            }
+                          >
+                            <Download size={13} /> Save All
+                          </button>
+                        </div>
+                        {recvResult.bundleFiles.map((bf, i) => (
+                          <div
+                            key={`${bf.name}-${i}`}
+                            className="row"
+                            style={{
+                              justifyContent: 'space-between',
+                              padding: '8px 10px',
+                              border: '1px solid var(--border)',
+                              borderRadius: 6,
+                              background: 'var(--bg-canvas)',
+                            }}
+                          >
+                            <div>
+                              <div className="mono" style={{ fontSize: 12 }}>{bf.name}</div>
+                              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                                {formatBytes(bf.size)} · SHA-256: {bf.integrityOk ? 'Match' : 'Mismatch'}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-success"
+                              onClick={() => downloadBytes(bf.bytes, bf.name, bf.mimeType)}
+                            >
+                              <Download size={13} /> Save
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-success"
+                        onClick={() =>
+                          downloadBytes(recvResult.plainBytes, recvResult.fileName, recvResult.mimeType)
+                        }
+                      >
+                        <Download size={14} /> Save Decrypted {recvResult.fileName}
+                      </button>
+                    )}
 
                     {previewText !== null && (
                       <div className="field">
-                        <label>Text Preview</label>
+                        <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span>{recvResult.mimeType === NOTE_MIME ? 'Decrypted Secret Note' : 'Text Preview'}</span>
+                          <CopyButton text={previewText} label="Copy Text" />
+                        </label>
                         <div className="code-box">{previewText}</div>
                       </div>
                     )}
