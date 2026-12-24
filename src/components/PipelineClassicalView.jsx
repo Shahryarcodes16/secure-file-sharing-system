@@ -19,6 +19,7 @@ import {
   bytesToHex,
 } from '../lib/crypto';
 import { SAMPLE_FILE_CONTENT } from './Common';
+import AsymmetricMathView from './AsymmetricMathView';
 
 export default function PipelineClassicalView({ onLogAudit }) {
   const [subtab, setSubtab] = useState('pipeline');
@@ -130,12 +131,17 @@ export default function PipelineClassicalView({ onLogAudit }) {
         <button type="button" className={subtab === 'pipeline' ? 'active' : ''} onClick={() => setSubtab('pipeline')}>
           End-to-End Pipeline
         </button>
+        <button type="button" className={subtab === 'asymmetric' ? 'active' : ''} onClick={() => setSubtab('asymmetric')}>
+          RSA, ElGamal &amp; ECC
+        </button>
         <button type="button" className={subtab === 'classical' ? 'active' : ''} onClick={() => setSubtab('classical')}>
           Classical Ciphers &amp; Math
         </button>
       </div>
 
-      {subtab === 'pipeline' ? (
+      {subtab === 'asymmetric' ? (
+        <AsymmetricMathView />
+      ) : subtab === 'pipeline' ? (
         <div className="card stack">
           <div className="card-title">
             <span>Alice → Bob Complete Cryptographic Workflow</span>
