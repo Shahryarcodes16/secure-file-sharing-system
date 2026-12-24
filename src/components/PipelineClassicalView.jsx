@@ -132,7 +132,7 @@ export default function PipelineClassicalView({ onLogAudit }) {
           End-to-End Pipeline
         </button>
         <button type="button" className={subtab === 'asymmetric' ? 'active' : ''} onClick={() => setSubtab('asymmetric')}>
-          RSA, ElGamal &amp; ECC
+          RSA, ElGamal, DH &amp; ECC
         </button>
         <button type="button" className={subtab === 'classical' ? 'active' : ''} onClick={() => setSubtab('classical')}>
           Classical Ciphers &amp; Math

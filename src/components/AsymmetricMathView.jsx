@@ -1,12 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import { CheckCircle2, AlertTriangle } from 'lucide-react';
-import { runRsaMathDemo, runElGamalMathDemo, runEccMathDemo } from '../lib/asymmetricMath';
+import {
+  runRsaMathDemo,
+  runElGamalMathDemo,
+  runEccMathDemo,
+  runDiffieHellmanDemo,
+} from '../lib/asymmetricMath';
 
 export default function AsymmetricMathView() {
   // RSA state
   const [rsa, setRsa] = useState({ p: '61', q: '53', e: '17', message: '65' });
   // ElGamal state
   const [elgamal, setElgamal] = useState({ p: '467', g: '2', x: '127', k: '213', message: '331' });
+  // Diffie-Hellman state
+  const [dh, setDh] = useState({ p: '23', g: '5', a: '6', b: '15' });
   // ECC state (y^2 = x^3 + 2x + 2 mod 17, G=(5,1))
   const [ecc, setEcc] = useState({ p: '17', a: '2', b: '2', gx: '5', gy: '1', da: '3', db: '7' });
 
@@ -25,6 +32,14 @@ export default function AsymmetricMathView() {
       return { ok: false, error: err.message };
     }
   }, [elgamal]);
+
+  const dhOut = useMemo(() => {
+    try {
+      return { ok: true, data: runDiffieHellmanDemo(dh) };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }, [dh]);
 
   const eccOut = useMemo(() => {
     try {
@@ -148,75 +163,131 @@ export default function AsymmetricMathView() {
         </div>
       </div>
 
-      {/* Elliptic Curve Cryptography */}
-      <div className="card stack">
-        <div className="card-title">
-          <span>Elliptic Curve Cryptography (Finite Field Point Arithmetic &amp; ECDH)</span>
-          <span className="badge">ECC</span>
-        </div>
-        <div className="grid-3">
-          <div className="field">
-            <label>Prime Field p</label>
-            <input type="number" value={ecc.p} onChange={(e) => setEcc({ ...ecc, p: e.target.value })} />
+      <div className="grid-2">
+        {/* Diffie-Hellman Key Exchange */}
+        <div className="card stack">
+          <div className="card-title">
+            <span>Diffie-Hellman Key Exchange (ℤₚ*)</span>
+            <span className="badge">Key Exchange</span>
           </div>
-          <div className="field">
-            <label>Curve Param a</label>
-            <input type="number" value={ecc.a} onChange={(e) => setEcc({ ...ecc, a: e.target.value })} />
-          </div>
-          <div className="field">
-            <label>Curve Param b</label>
-            <input type="number" value={ecc.b} onChange={(e) => setEcc({ ...ecc, b: e.target.value })} />
-          </div>
-          <div className="field">
-            <label>Generator G (x, y)</label>
-            <div className="grid-2">
-              <input type="number" value={ecc.gx} onChange={(e) => setEcc({ ...ecc, gx: e.target.value })} />
-              <input type="number" value={ecc.gy} onChange={(e) => setEcc({ ...ecc, gy: e.target.value })} />
+          <div className="grid-2">
+            <div className="field">
+              <label>Prime Modulus p</label>
+              <input type="number" value={dh.p} onChange={(e) => setDh({ ...dh, p: e.target.value })} />
+            </div>
+            <div className="field">
+              <label>Generator g</label>
+              <input type="number" value={dh.g} onChange={(e) => setDh({ ...dh, g: e.target.value })} />
+            </div>
+            <div className="field">
+              <label>Alice Secret a</label>
+              <input type="number" value={dh.a} onChange={(e) => setDh({ ...dh, a: e.target.value })} />
+            </div>
+            <div className="field">
+              <label>Bob Secret b</label>
+              <input type="number" value={dh.b} onChange={(e) => setDh({ ...dh, b: e.target.value })} />
             </div>
           </div>
-          <div className="field">
-            <label>Alice Scalar dₐ</label>
-            <input type="number" value={ecc.da} onChange={(e) => setEcc({ ...ecc, da: e.target.value })} />
-          </div>
-          <div className="field">
-            <label>Bob Scalar d_b</label>
-            <input type="number" value={ecc.db} onChange={(e) => setEcc({ ...ecc, db: e.target.value })} />
-          </div>
+
+          {dhOut.ok ? (
+            <div className="stack" style={{ gap: 8 }}>
+              <div className="kv-grid">
+                <span className="kv-key">Alice Public A = gᵃ mod p</span>
+                <span className="kv-val">{dhOut.data.A}</span>
+                <span className="kv-key">Bob Public B = gᵇ mod p</span>
+                <span className="kv-val">{dhOut.data.B}</span>
+                <span className="kv-key">Alice Key S = Bᵃ mod p</span>
+                <span className="kv-val">{dhOut.data.sharedAlice}</span>
+                <span className="kv-key">Bob Key S = Aᵇ mod p</span>
+                <span className="kv-val">{dhOut.data.sharedBob}</span>
+              </div>
+              <div className={`banner ${dhOut.data.verified ? 'success' : 'danger'}`}>
+                <CheckCircle2 size={15} />
+                <span>
+                  {dhOut.data.verified
+                    ? `Shared Secret Matched: S = ${dhOut.data.sharedAlice}`
+                    : 'Shared secrets did not match.'}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="banner danger">
+              <AlertTriangle size={15} />
+              <span>{dhOut.error}</span>
+            </div>
+          )}
         </div>
 
-        {eccOut.ok ? (
-          <div className="stack" style={{ gap: 8 }}>
-            <div className="kv-grid">
-              <span className="kv-key">Curve Equation</span>
-              <span className="kv-val">{eccOut.data.curve}</span>
-              <span className="kv-key">Generator G</span>
-              <span className="kv-val">{eccOut.data.G}</span>
-              <span className="kv-key">Point Doubling 2G</span>
-              <span className="kv-val">{eccOut.data.twoG}</span>
-              <span className="kv-key">Alice Public Qₐ = dₐ·G</span>
-              <span className="kv-val">{eccOut.data.Qa}</span>
-              <span className="kv-key">Bob Public Q_b = d_b·G</span>
-              <span className="kv-val">{eccOut.data.Qb}</span>
-              <span className="kv-key">Shared Secret dₐ·Q_b</span>
-              <span className="kv-val">{eccOut.data.Sa}</span>
-              <span className="kv-key">Shared Secret d_b·Qₐ</span>
-              <span className="kv-val">{eccOut.data.Sb}</span>
+        {/* Elliptic Curve Cryptography */}
+        <div className="card stack">
+          <div className="card-title">
+            <span>Elliptic Curve Cryptography (Finite Field &amp; ECDH)</span>
+            <span className="badge">ECC</span>
+          </div>
+          <div className="grid-3">
+            <div className="field">
+              <label>Prime Field p</label>
+              <input type="number" value={ecc.p} onChange={(e) => setEcc({ ...ecc, p: e.target.value })} />
             </div>
-            <div className={`banner ${eccOut.data.verified ? 'success' : 'danger'}`}>
-              <CheckCircle2 size={15} />
-              <span>
-                {eccOut.data.verified
-                  ? `ECDH Point Agreement Verified: Alice and Bob both arrived at ${eccOut.data.Sa}`
-                  : 'Shared secret points did not match.'}
-              </span>
+            <div className="field">
+              <label>Curve Param a</label>
+              <input type="number" value={ecc.a} onChange={(e) => setEcc({ ...ecc, a: e.target.value })} />
+            </div>
+            <div className="field">
+              <label>Curve Param b</label>
+              <input type="number" value={ecc.b} onChange={(e) => setEcc({ ...ecc, b: e.target.value })} />
+            </div>
+            <div className="field">
+              <label>Generator G (x, y)</label>
+              <div className="grid-2">
+                <input type="number" value={ecc.gx} onChange={(e) => setEcc({ ...ecc, gx: e.target.value })} />
+                <input type="number" value={ecc.gy} onChange={(e) => setEcc({ ...ecc, gy: e.target.value })} />
+              </div>
+            </div>
+            <div className="field">
+              <label>Alice Scalar dₐ</label>
+              <input type="number" value={ecc.da} onChange={(e) => setEcc({ ...ecc, da: e.target.value })} />
+            </div>
+            <div className="field">
+              <label>Bob Scalar d_b</label>
+              <input type="number" value={ecc.db} onChange={(e) => setEcc({ ...ecc, db: e.target.value })} />
             </div>
           </div>
-        ) : (
-          <div className="banner danger">
-            <AlertTriangle size={15} />
-            <span>{eccOut.error}</span>
-          </div>
-        )}
+
+          {eccOut.ok ? (
+            <div className="stack" style={{ gap: 8 }}>
+              <div className="kv-grid">
+                <span className="kv-key">Curve Equation</span>
+                <span className="kv-val">{eccOut.data.curve}</span>
+                <span className="kv-key">Generator G</span>
+                <span className="kv-val">{eccOut.data.G}</span>
+                <span className="kv-key">Point Doubling 2G</span>
+                <span className="kv-val">{eccOut.data.twoG}</span>
+                <span className="kv-key">Alice Public Qₐ = dₐ·G</span>
+                <span className="kv-val">{eccOut.data.Qa}</span>
+                <span className="kv-key">Bob Public Q_b = d_b·G</span>
+                <span className="kv-val">{eccOut.data.Qb}</span>
+                <span className="kv-key">Shared Secret dₐ·Q_b</span>
+                <span className="kv-val">{eccOut.data.Sa}</span>
+                <span className="kv-key">Shared Secret d_b·Qₐ</span>
+                <span className="kv-val">{eccOut.data.Sb}</span>
+              </div>
+              <div className={`banner ${eccOut.data.verified ? 'success' : 'danger'}`}>
+                <CheckCircle2 size={15} />
+                <span>
+                  {eccOut.data.verified
+                    ? `ECDH Point Agreement Verified: Alice and Bob both arrived at ${eccOut.data.Sa}`
+                    : 'Shared secret points did not match.'}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="banner danger">
+              <AlertTriangle size={15} />
+              <span>{eccOut.error}</span>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

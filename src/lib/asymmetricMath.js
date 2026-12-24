@@ -196,3 +196,40 @@ export function runEccMathDemo({ p, a, b, gx, gy, da, db }) {
     verified,
   };
 }
+
+export function runDiffieHellmanDemo({ p, g, a, b }) {
+  const pB = BigInt(p);
+  const gB = BigInt(g);
+  const aB = BigInt(a);
+  const bB = BigInt(b);
+
+  if (!isPrimeBigInt(pB) || pB < 5n) {
+    throw new Error('Prime modulus p must be a prime ≥ 5.');
+  }
+  if (gB <= 1n || gB >= pB) {
+    throw new Error(`Generator g must satisfy 1 < g < p (${pB}).`);
+  }
+  if (aB <= 1n || aB >= pB - 1n) {
+    throw new Error(`Alice private key a must satisfy 1 < a < p-1 (${pB - 1n}).`);
+  }
+  if (bB <= 1n || bB >= pB - 1n) {
+    throw new Error(`Bob private key b must satisfy 1 < b < p-1 (${pB - 1n}).`);
+  }
+
+  const A = modExpBigInt(gB, aB, pB);
+  const B = modExpBigInt(gB, bB, pB);
+  const sharedAlice = modExpBigInt(B, aB, pB);
+  const sharedBob = modExpBigInt(A, bB, pB);
+
+  return {
+    p: pB.toString(),
+    g: gB.toString(),
+    a: aB.toString(),
+    b: bB.toString(),
+    A,
+    B,
+    sharedAlice,
+    sharedBob,
+    verified: sharedAlice === sharedBob,
+  };
+}
