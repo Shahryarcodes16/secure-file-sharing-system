@@ -10,6 +10,9 @@ import {
   FileCheck,
   Lock,
   Unlock,
+  Eye,
+  EyeOff,
+  Wand2,
 } from 'lucide-react';
 import { FileDropzone, CopyButton, downloadBytes } from './Common';
 import { formatBytes, sha256 } from '../lib/crypto';
@@ -18,6 +21,9 @@ import {
   openSharePackage,
   decodeShareLinkHash,
   MAX_LINK_BYTES,
+  MIN_PASSPHRASE_LENGTH,
+  evaluatePassphraseStrength,
+  generateStrongPassphrase,
 } from '../lib/sharePackage';
 
 export default function ShareReceiveView({
@@ -34,6 +40,7 @@ export default function ShareReceiveView({
   const [sendHash, setSendHash] = useState('');
   const [mode, setMode] = useState('passphrase');
   const [passphrase, setPassphrase] = useState('');
+  const [showPassphrase, setShowPassphrase] = useState(false);
   const [recipientRsaPub, setRecipientRsaPub] = useState('');
   const [senderName, setSenderName] = useState('Alice');
   const [recipientName, setRecipientName] = useState('Bob');
@@ -263,13 +270,48 @@ export default function ShareReceiveView({
 
               {mode === 'passphrase' && (
                 <div className="field">
-                  <label>Decryption Passphrase</label>
-                  <input
-                    type="password"
-                    placeholder="Enter a strong passphrase (min 4 chars)"
-                    value={passphrase}
-                    onChange={(e) => setPassphrase(e.target.value)}
-                  />
+                  <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>Decryption Passphrase (min {MIN_PASSPHRASE_LENGTH} chars)</span>
+                    {passphrase && (
+                      <span
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          color: `var(--${evaluatePassphraseStrength(passphrase).tone})`,
+                        }}
+                      >
+                        {evaluatePassphraseStrength(passphrase).label}
+                      </span>
+                    )}
+                  </label>
+                  <div className="row">
+                    <input
+                      type={showPassphrase ? 'text' : 'password'}
+                      placeholder={`Enter a strong passphrase (min ${MIN_PASSPHRASE_LENGTH} chars)`}
+                      value={passphrase}
+                      onChange={(e) => setPassphrase(e.target.value)}
+                      style={{ flex: 1 }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setShowPassphrase((v) => !v)}
+                      title={showPassphrase ? 'Hide passphrase' : 'Show passphrase'}
+                    >
+                      {showPassphrase ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        setPassphrase(generateStrongPassphrase());
+                        setShowPassphrase(true);
+                      }}
+                    >
+                      <Wand2 size={13} /> Generate
+                    </button>
+                    {passphrase && <CopyButton text={passphrase} label="Copy" />}
+                  </div>
                 </div>
               )}
 

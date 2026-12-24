@@ -21,6 +21,37 @@ const subtle = window.crypto.subtle;
 
 export const PACKAGE_MAGIC = 'VAULTSHARE_V1';
 export const MAX_LINK_BYTES = 110 * 1024; // ~110 KB raw file fits comfortably in a URL fragment
+export const MIN_PASSPHRASE_LENGTH = 12;
+
+export function evaluatePassphraseStrength(passphrase) {
+  const value = passphrase || '';
+  const hasUpper = /[A-Z]/.test(value);
+  const hasLower = /[a-z]/.test(value);
+  const hasDigit = /\d/.test(value);
+  const hasSymbol = /[^A-Za-z0-9]/.test(value);
+  const variety = [hasUpper, hasLower, hasDigit, hasSymbol].filter(Boolean).length;
+
+  if (value.length < MIN_PASSPHRASE_LENGTH) {
+    return {
+      ok: false,
+      label: `Too short (${value.length}/${MIN_PASSPHRASE_LENGTH} min)`,
+      tone: 'danger',
+    };
+  }
+  if (value.length >= 16 && variety >= 3) {
+    return { ok: true, label: 'Strong', tone: 'success' };
+  }
+  if (variety >= 2) {
+    return { ok: true, label: 'Good', tone: 'success' };
+  }
+  return { ok: true, label: 'Fair — add numbers or symbols', tone: 'warning' };
+}
+
+export function generateStrongPassphrase(length = 18) {
+  const charset = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_';
+  const random = window.crypto.getRandomValues(new Uint32Array(length));
+  return Array.from(random, (n) => charset[n % charset.length]).join('');
+}
 
 /**
  * Create an encrypted .vaultshare (.sfs) package for secure file sharing.
@@ -46,8 +77,8 @@ export async function createSharePackage({
   let keyMetadata = {};
 
   if (mode === 'passphrase') {
-    if (!passphrase || passphrase.length < 4) {
-      throw new Error('Passphrase must be at least 4 characters.');
+    if (!passphrase || passphrase.length < MIN_PASSPHRASE_LENGTH) {
+      throw new Error(`Passphrase must be at least ${MIN_PASSPHRASE_LENGTH} characters.`);
     }
     const salt = generateRandomBytes(16);
     const derivedKey = await deriveKeyFromPassphrase(passphrase, salt, 210000);
